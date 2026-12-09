@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<!--
+============================================================
+課題2 ARアプリ「マーカーからロボット」
+XR技術 課題2(AR): マーカーAR + glbモデル + アニメーション/インタラクション
+
+
+生成AIを補助として利用し、コード構成と実装の支援を受けた。
+内容は自分で確認し、配置・色・文章を調整して完成させた。
+
+
+RobotExpressive.glb … Tomás Laulhé（CC0）/ three.js examples 収録モデル
+https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/RobotExpressive/RobotExpressive.glb
+
+
+・オリジナルマーカー: 同じフォルダに置く marker.patt を参照する。
+（オリジナルマーカーのpattファイル。AR.js Marker Trainingで
+自作画像から生成したものと差し替え可能）
+・予備として hiro マーカーでも同じロボットが表示されるので、
+pattファイルがなくても動作確認ができる。
+============================================================
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>課題2 ARアプリ「マーカーからロボット」</title>
+
+<!-- A-Frame 本体 -->
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<!-- aframe-extras（animation-mixer で glb のアニメーションを再生するため） -->
+<script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-extras@7.5.0/dist/aframe-extras.min.js"></script>
+<!-- AR.js（マーカーAR） -->
+<script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
+
+<style>
+:root {
+--accent: #8b7cf6;
+--panel: rgba(16, 16, 28, 0.82);
+--text: #f2f1fa;
+}
+* { box-sizing: border-box;}
+html, body {
+margin: 0; padding: 0; overflow: hidden;
+width: 100%; height: 100%;
+font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+color: var(--text);
+background: #000;
+}
+
+/* 上部のメッセージ表示 */
+#msg {
+position: fixed; top: max(10px, env(safe-area-inset-top)); left: 50%;
+transform: translateX(-50%);
+z-index: 20;
+max-width: calc(100vw - 24px);
+background: var(--panel);
+border: 1px solid rgba(139, 124, 246, 0.55);
+border-radius: 999px;
+padding: 8px 18px;
+font-size: 15px; font-weight: 600;
+text-align: center;
+white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+opacity: 0; transition: opacity 0.3s;
+pointer-events: none;
+}
+#msg.show { opacity: 1;}
+
+/* 現在のアニメーション表示 */
+#state {
+position: fixed; top: max(58px, calc(env(safe-area-inset-top) + 48px)); left: 50%;
+transform: translateX(-50%);
+z-index: 20;
+font-size: 13px;
+background: rgba(0,0,0,0.45);
+padding: 4px 12px; border-radius: 999px;
+pointer-events: none;
+}
+
+/* 下部の操作ボタン（HUD） */
+#hud {
+position: fixed; left: 0; right: 0; bottom: 0;
+z-index: 20;
+display: flex; flex-wrap: wrap; gap: 8px;
+justify-content: center; align-items: center;
+padding: 10px 12px;
+padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px), 10px);
+background: linear-gradient(to top, rgba(0,0,0,0.65), rgba(0,0,0,0));
+}
+#hud button {
+min-height: 48px; min-width: 76px;
+padding: 10px 16px;
+font-size: 16px; font-weight: 700;
+color: var(--text);
+background: var(--panel);
+border: 1.5px solid rgba(255,255,255,0.35);
+border-radius: 14px;
+cursor: pointer;
+-webkit-tap-highlight-color: transparent;
+}
+#hud button.active {
+background: var(--accent);
+border-color: var(--accent);
+color: #fff;
+}
+#hud button:active { transform: scale(0.96);}
+
+/* 最初に表示する説明オーバーレイ */
+#intro {
+position: fixed; inset: 0; z-index: 30;
+background: rgba(8, 8, 18, 0.92);
+display: flex; align-items: center; justify-content: center;
+padding: 20px;
+overflow-y: auto;
+}
+#intro .card {
+max-width: 520px; width: 100%;
+max-height: calc(100vh - 40px); overflow-y: auto;
+background: #17172a;
+border: 1px solid rgba(139, 124, 246, 0.5);
+border-radius: 20px;
+padding: 24px 22px;
+}
+#intro h1 { font-size: 22px; margin: 0 0 6px; line-height: 1.4;}
+#intro .sub { font-size: 13px; opacity: 0.75; margin: 0 0 16px;}
+#intro h2 { font-size: 15px; margin: 18px 0 6px; color: var(--accent);}
+#intro p, #intro li { font-size: 14px; line-height: 1.7;}
+#intro ul { margin: 0; padding-left: 20px;}
+#startBtn {
+display: block; width: 100%;
+margin-top: 22px;
+min-height: 54px;
+font-size: 18px; font-weight: 700;
+color: #fff; background: var(--accent);
+border: none; border-radius: 14px;
+cursor: pointer;
+}
+#startBtn:active { transform: scale(0.98);}
+#intro .credit { font-size: 11px; opacity: 0.6; margin-top: 14px; line-height: 1.6;}
+.hidden { display: none!important;}
+</style>
+</head>
+<body>
+
+<!-- マーカー認識などのメッセージ（開始前は隠しておく） -->
+<div id="msg">マーカーを認識しました</div>
+<div id="state" class="hidden">いまの動き: 待機（Idle）</div>
+
+<!-- 操作ボタン: ロボットのアニメーション切り替え（両マーカー連動） -->
+<div id="hud" class="hidden">
+<button type="button" data-clip="Dance">ダンス</button>
+<button type="button" data-clip="Wave">手を振る</button>
+<button type="button" data-clip="Walking">歩く</button>
+<button type="button" data-clip="Idle" class="active">止まる</button>
+</div>
+
+<!-- 説明オーバーレイ（スマホで開く前提の注意書き） -->
+<div id="intro">
+<div class="card">
+<h1>課題2 ARアプリ<br />「マーカーからロボット」</h1>
+<p class="sub">マーカーARでロボット「ボル」を呼び出すARアプリです。</p>
+
+<h2>遊び方</h2>
+<ul>
+<li>印刷したマーカー（オリジナルマーカー、または hiro マーカー）にスマホのカメラを向けると、ロボットが現れます。</li>
+<li>下のボタンで「ダンス」「手を振る」「歩く」「止まる」を切り替えられます。</li>
+<li>ロボットをタップしても、動きが順番に切り替わります。</li>
+</ul>
+
+<h2>使うときの注意</h2>
+<ul>
+<li>カメラの使用許可を求められたら「許可」を押してください。</li>
+<li>明るい場所で、マーカー全体が画面に入るようにかざすと認識しやすくなります。</li>
+<li>マーカーは紙に印刷したものが一番安定します（画面表示でも認識できます）。</li>
+<li>3Dモデルの読み込みに通信を使うので、ネットにつながる環境で開いてください。</li>
+</ul>
+
+<button type="button" id="startBtn">ARをはじめる</button>
+<p class="credit">RobotExpressive.glb … Tomás Laulhé（CC0）/ three.js examples 収録モデル</p>
+</div>
+</div>
+
+<!-- ================= ARシーン ================= -->
+<!-- cursor / raycaster: ロボットのタップ（クリック）判定に使う -->
+<a-scene
+embedded
+arjs="sourceType: webcam; debugUIEnabled: false;"
+vr-mode-ui="enabled: false"
+renderer="logarithmicDepthBuffer: true; antialias: true; alpha: true;">
+
+<a-assets>
+<!-- ロボットの3Dモデル（glb / CC0） -->
+<a-asset-item id="robotModel"
+src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/RobotExpressive/RobotExpressive.glb">
+</a-asset-item>
+</a-assets>
+
+<!-- ===== マーカー1: オリジナルマーカー（marker.patt） ===== -->
+<!-- オリジナルマーカーのpattファイル。AR.js Marker Trainingで自作画像から生成したものと差し替え可能 -->
+<a-marker id="markerCustom" type="pattern" url="marker.patt" emitevents="true" smooth="true" smoothCount="5">
+<!-- ロボット本体（タップで動きが切り替わる） -->
+<a-entity class="robot clickable"
+gltf-model="#robotModel"
+position="0 0 0"
+scale="0.55 0.55 0.55"
+animation-mixer="clip: Idle">
+</a-entity>
+<!-- ロボットの周りを回る星の飾り -->
+<a-entity position="0 0.9 0" animation="property: rotation; to: 0 360 0; dur: 6000; loop: true; easing: linear">
+<a-octahedron position="0.85 0 0" radius="0.09" color="#ffd94d"></a-octahedron>
+<a-octahedron position="-0.45 0.15 0.72" radius="0.07" color="#8b7cf6"></a-octahedron>
+<a-octahedron position="-0.45 -0.1 -0.72" radius="0.07" color="#5fd4ff"></a-octahedron>
+</a-entity>
+<!-- 上下にゆれる星 -->
+<a-octahedron position="0 1.65 0" radius="0.11" color="#ffd94d"
+animation="property: position; to: 0 1.85 0; dur: 1200; dir: alternate; loop: true; easing: easeInOutSine"
+animation__spin="property: rotation; to: 0 360 0; dur: 3000; loop: true; easing: linear">
+</a-octahedron>
+<!-- 名前 -->
+<a-text value="BOL" position="0 2.05 0" align="center" color="#ffffff" scale="1.4 1.4 1.4"></a-text>
+<!-- マーカーの地面代わりの円盤 -->
+<a-circle position="0 0.01 0" rotation="-90 0 0" radius="0.9" color="#2a2a4a" opacity="0.85"></a-circle>
+</a-marker>
+
+<!-- ===== マーカー2: 予備の hiro マーカー（pattがなくても動作確認できる） ===== -->
+<a-marker id="markerHiro" preset="hiro" emitevents="true" smooth="true" smoothCount="5">
+<!-- ロボット本体（タップで動きが切り替わる） -->
+<a-entity class="robot clickable"
+gltf-model="#robotModel"
+position="0 0 0"
+scale="0.55 0.55 0.55"
+animation-mixer="clip: Idle">
+</a-entity>
+<!-- ロボットの周りを回る星の飾り -->
+<a-entity position="0 0.9 0" animation="property: rotation; to: 0 360 0; dur: 6000; loop: true; easing: linear">
+<a-octahedron position="0.85 0 0" radius="0.09" color="#ffd94d"></a-octahedron>
+<a-octahedron position="-0.45 0.15 0.72" radius="0.07" color="#8b7cf6"></a-octahedron>
+<a-octahedron position="-0.45 -0.1 -0.72" radius="0.07" color="#5fd4ff"></a-octahedron>
+</a-entity>
+<!-- 上下にゆれる星 -->
+<a-octahedron position="0 1.65 0" radius="0.11" color="#ffd94d"
+animation="property: position; to: 0 1.85 0; dur: 1200; dir: alternate; loop: true; easing: easeInOutSine"
+animation__spin="property: rotation; to: 0 360 0; dur: 3000; loop: true; easing: linear">
+</a-octahedron>
+<!-- 名前 -->
+<a-text value="BOL" position="0 2.05 0" align="center" color="#ffffff" scale="1.4 1.4 1.4"></a-text>
+<!-- マーカーの地面代わりの円盤 -->
+<a-circle position="0 0.01 0" rotation="-90 0 0" radius="0.9" color="#2a2a4a" opacity="0.85"></a-circle>
+</a-marker>
+
+<!-- カメラ -->
+<a-entity camera
+  cursor="rayOrigin: mouse"
+  raycaster="objects: .clickable; far: 10">
+</a-entity>
+</a-scene>
+
+<script>
+// ============================================================
+// インタラクションの処理
+// ・ボタンでアニメーション切り替え（両マーカーのロボットに連動）
+// ・ロボットをタップするとアニメーションが順番に切り替わる
+// ・マーカー検出で効果音＋メッセージ表示
+// ============================================================
+
+var msgEl = document.getElementById('msg');
+var stateEl = document.getElementById('state');
+var msgTimer = null;
+
+// メッセージを数秒だけ表示する
+function showMsg(text, ms) {
+msgEl.textContent = text;
+msgEl.classList.add('show');
+if (msgTimer) clearTimeout(msgTimer);
+msgTimer = setTimeout(function () { msgEl.classList.remove('show');}, ms || 2600);
+}
+
+// ---- 効果音（WebAudioで短いビープ音を合成する） ----
+var audioCtx = null;
+function ensureAudio() {
+if (!audioCtx) {
+try { audioCtx = new (window.AudioContext || window.webkitAudioContext)();} catch (e) { audioCtx = null;}
+}
+if (audioCtx && audioCtx.state === 'suspended') { audioCtx.resume();}
+}
+function beep(freq, start, dur) {
+if (!audioCtx) return;
+var osc = audioCtx.createOscillator();
+var gain = audioCtx.createGain();
+osc.type = 'sine';
+osc.frequency.value = freq;
+gain.gain.setValueAtTime(0.0001, audioCtx.currentTime + start);
+gain.gain.exponentialRampToValueAtTime(0.18, audioCtx.currentTime + start + 0.02);
+gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + start + dur);
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.start(audioCtx.currentTime + start);
+osc.stop(audioCtx.currentTime + start + dur + 0.05);
+}
+// マーカー認識時の音（2音のポップ音）
+function playFoundSound() { ensureAudio(); beep(880, 0, 0.12); beep(1318, 0.1, 0.18);}
+// ボタン操作時の音
+function playTapSound() { ensureAudio(); beep(660, 0, 0.08);}
+
+// ---- アニメーション切り替え ----
+var clipNames = { Idle: '待機（Idle）', Dance: 'ダンス', Wave: '手を振る', Walking: '歩く'};
+var clipOrder = ['Dance', 'Wave', 'Walking', 'Idle'];
+var currentClip = 'Idle';
+
+function setClip(clip) {
+currentClip = clip;
+// 両マーカー上のロボット全員に同じアニメーションを設定する
+var robots = document.querySelectorAll('.robot');
+robots.forEach(function (r) {
+r.setAttribute('animation-mixer', 'clip: ' + clip + '; loop: repeat');
+});
+stateEl.textContent = 'いまの動き: ' + (clipNames[clip] || clip);
+// ボタンの選択状態を更新
+document.querySelectorAll('#hud button').forEach(function (b) {
+b.classList.toggle('active', b.getAttribute('data-clip') === clip);
+});
+}
+
+// ボタンのクリックで切り替え
+document.querySelectorAll('#hud button').forEach(function (btn) {
+btn.addEventListener('click', function () {
+playTapSound();
+setClip(btn.getAttribute('data-clip'));
+});
+});
+
+// ロボットをタップ/クリックすると次のアニメーションへ順番に切り替わる
+document.querySelectorAll('.robot').forEach(function (r) {
+r.addEventListener('click', function () {
+playTapSound();
+var next = clipOrder[(clipOrder.indexOf(currentClip) + 1) % clipOrder.length];
+setClip(next);
+showMsg('ロボットの動きが変わったよ: ' + (clipNames[next] || next));
+});
+});
+
+// ---- マーカー検出イベント ----
+['markerCustom', 'markerHiro'].forEach(function (id) {
+var marker = document.getElementById(id);
+if (!marker) return;
+marker.addEventListener('markerFound', function () {
+playFoundSound();
+showMsg('マーカーを認識しました');
+});
+marker.addEventListener('markerLost', function () {
+showMsg('マーカーを見失いました…もう一度かざしてね');
+});
+});
+
+// ---- スタートボタン: ユーザー操作をきっかけにカメラを起動 ----
+var arScene = document.querySelector('a-scene');
+var arStarted = false;
+var cameraStartTimer = null;
+
+function showCameraStartError(message) {
+  if (cameraStartTimer) clearTimeout(cameraStartTimer);
+  showMsg(message || 'カメラを起動できませんでした。HTTPSまたはlocalhostで開き、カメラの許可を確認してください。', 7000);
+  var button = document.getElementById('startBtn');
+  button.disabled = false;
+  button.textContent = 'もう一度カメラを起動';
+}
+
+// AR.js が通知するカメラ開始・失敗イベントを受け取る
+function onArCameraInit() {
+  arStarted = true;
+  if (cameraStartTimer) clearTimeout(cameraStartTimer);
+  document.getElementById('intro').classList.add('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('state').classList.remove('hidden');
+  showMsg('カメラ起動完了！マーカーに向けてね', 3500);
+}
+window.addEventListener('camera-init', onArCameraInit);
+document.addEventListener('camera-init', onArCameraInit);
+if (arScene) arScene.addEventListener('camera-init', onArCameraInit);
+function onArCameraError(event) {
+  var detail = event && event.error && event.error.message ? ' (' + event.error.message + ')' : '';
+  showCameraStartError('カメラを起動できませんでした' + detail + '。HTTPS/localhostとカメラ許可を確認してね。');
+}
+window.addEventListener('camera-error', onArCameraError);
+document.addEventListener('camera-error', onArCameraError);
+if (arScene) arScene.addEventListener('camera-error', onArCameraError);
+
+ document.getElementById('startBtn').addEventListener('click', function () {
+  if (arStarted) return;
+  ensureAudio();
+  var button = document.getElementById('startBtn');
+  button.disabled = true;
+  button.textContent = 'カメラを起動中…';
+  showMsg('カメラの使用を許可してください', 6000);
+
+  // AR.js は a-scene の初期化時に起動するため、ここでは再試行案内のみ行う。
+  if (cameraStartTimer) clearTimeout(cameraStartTimer);
+  cameraStartTimer = setTimeout(function () {
+    if (!arStarted) showCameraStartError('カメラの応答がありません。ブラウザのカメラ許可、HTTPS/localhost、他アプリによるカメラ使用を確認してね。');
+  }, 15000);
+});
+</script>
+</body>
+</html>
