@@ -1,25 +1,4 @@
 <!DOCTYPE html>
-<!--
-============================================================
-課題2 ARアプリ「マーカーからロボット」
-XR技術 課題2(AR): マーカーAR + glbモデル + アニメーション/インタラクション
-
-
-生成AIを補助として利用し、コード構成と実装の支援を受けた。
-内容は自分で確認し、配置・色・文章を調整して完成させた。
-
-
-RobotExpressive.glb … Tomás Laulhé（CC0）/ three.js examples 収録モデル
-https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/RobotExpressive/RobotExpressive.glb
-
-
-・オリジナルマーカー: 同じフォルダに置く marker.patt を参照する。
-（オリジナルマーカーのpattファイル。AR.js Marker Trainingで
-自作画像から生成したものと差し替え可能）
-・予備として hiro マーカーでも同じロボットが表示されるので、
-pattファイルがなくても動作確認ができる。
-============================================================
--->
 <html lang="ja">
 <head>
 <meta charset="utf-8" />
@@ -33,7 +12,7 @@ pattファイルがなくても動作確認ができる。
 <!-- aframe-extras（animation-mixer で glb のアニメーションを再生するため） -->
 <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-extras@7.5.0/dist/aframe-extras.min.js"></script>
 <!-- AR.js（マーカーAR） -->
-<script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@master/aframe/build/aframe-ar.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
 
 <style>
 :root {
@@ -140,6 +119,30 @@ cursor: pointer;
 #startBtn:active { transform: scale(0.98);}
 #intro .credit { font-size: 11px; opacity: 0.6; margin-top: 14px; line-height: 1.6;}
 .hidden { display: none!important;}
+
+/* カメラ映像を最背面、透明な3Dシーンをその上、操作UIを最前面に配置 */
+html { background: #000 !important; }
+body { background: transparent !important; }
+body > video, #arjs-video {
+  z-index: 0 !important;
+  background: transparent !important;
+  pointer-events: none !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+a-scene {
+  position: absolute !important;
+  z-index: 1 !important;
+  background: transparent !important;
+}
+a-scene canvas { background: transparent !important; }
+#cameraDebug {
+  position: fixed; z-index: 40; left: 8px; bottom: max(8px, env(safe-area-inset-bottom));
+  max-width: calc(100% - 16px); background: rgba(0,0,0,.85); color: #fff;
+  font: 12px/1.5 system-ui, sans-serif; padding: 6px 10px; border-radius: 8px;
+}
+#cameraDebug[hidden] { display: none !important; }
+
 </style>
 </head>
 <body>
@@ -187,8 +190,7 @@ cursor: pointer;
 <a-scene
 embedded
 vr-mode-ui="enabled: false"
-arjs="sourceType: webcam; debugUIEnabled: false;"
-renderer="antialias: true; alpha: true;">
+renderer="logarithmicDepthBuffer: true; antialias: true; alpha: true;">
 
 <a-assets>
 <!-- ロボットの3Dモデル（glb / CC0） -->
@@ -390,19 +392,80 @@ if (arScene) arScene.addEventListener('camera-error', onArCameraError);
   if (arStarted) return;
   ensureAudio();
 
-  // arjs は a-scene に最初から付けている（読み込み時に初期化される）ので、
-  // ここでは説明を隠して HUD と状態表示を出すだけ。
-  document.getElementById('intro').classList.add('hidden');
-  document.getElementById('hud').classList.remove('hidden');
-  document.getElementById('state').classList.remove('hidden');
+  // iPhone Safari/Chromeでは、ユーザー操作をきっかけにAR.jsを初期化する。
+  // ページ読込時にはarjsコンポーネントを付けず、ボタン押下時に追加する。
+  if (arScene && !arScene.hasAttribute('arjs')) {
+    arScene.setAttribute('arjs', 'sourceType: webcam; debugUIEnabled: false;');
+  }
+
+  var button = document.getElementById('startBtn');
+  button.disabled = true;
+  button.textContent = 'カメラを起動中…';
   showMsg('カメラの使用を許可してください', 6000);
 
-  // camera-init が来ない場合はエラー案内を出す。
+  // AR.js は a-scene の初期化時に起動するため、ここでは再試行案内のみ行う。
   if (cameraStartTimer) clearTimeout(cameraStartTimer);
   cameraStartTimer = setTimeout(function () {
     if (!arStarted) showCameraStartError('カメラの応答がありません。ブラウザのカメラ許可、HTTPS/localhost、他アプリによるカメラ使用を確認してね。');
   }, 15000);
 });
+</script>
+<div id="cameraDebug" role="status" hidden></div>
+<script>
+
+// iOS: 追加されたカメラvideoのインライン再生を確認し、3D背景を透明にする。
+(function () {
+  var scene = document.querySelector('a-scene');
+  var debug = document.getElementById('cameraDebug');
+  var watched = new WeakSet();
+  function transparentScene() {
+    if (scene.object3D) scene.object3D.background = null;
+    if (scene.renderer) scene.renderer.setClearAlpha(0);
+  }
+  scene.addEventListener('renderstart', transparentScene);
+  scene.addEventListener('arReady', transparentScene);
+  window.addEventListener('arjs-video-loaded', transparentScene);
+  if (scene.renderer) transparentScene();
+  function attachVideo() {
+    var video = document.querySelector('#arjs-video') || document.querySelector('body > video');
+    if (!video || watched.has(video)) return;
+    watched.add(video);
+    video.muted = true;
+    video.defaultMuted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    function playVideo() {
+      if (!video.srcObject) return;
+      var p = video.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    video.addEventListener('loadedmetadata', playVideo);
+    document.addEventListener('click', function () { if (video.paused) playVideo(); });
+    playVideo();
+    var checks = 0;
+    var lastTime = -1;
+    var stuck = 0;
+    var timer = setInterval(function () {
+      if (!video.isConnected) { clearInterval(timer); debug.hidden = true; return; }
+      if (!video.srcObject) return;
+      checks++;
+      var track = video.srcObject.getVideoTracks()[0];
+      var moving = video.currentTime !== lastTime;
+      lastTime = video.currentTime;
+      stuck = moving ? 0 : stuck + 1;
+      if (checks > 3 && (video.paused || video.readyState < 2 || stuck > 3 || !track || track.muted || track.readyState !== 'live')) {
+        debug.hidden = false;
+        debug.textContent = 'カメラ映像: ' + video.videoWidth + '×' + video.videoHeight + ' / 再生=' + (!video.paused ? 'ON' : '停止') + ' / track=' + (track ? track.readyState + (track.muted ? '(muted)' : '') : 'なし') + ' / 時間=' + video.currentTime.toFixed(1) + '秒。画面をタップして再試行。';
+      } else { debug.hidden = true; }
+    }, 1000);
+  }
+  new MutationObserver(attachVideo).observe(document.body, { childList: true });
+  window.addEventListener('arjs-video-loaded', attachVideo);
+  attachVideo();
+})();
+
 </script>
 </body>
 </html>
